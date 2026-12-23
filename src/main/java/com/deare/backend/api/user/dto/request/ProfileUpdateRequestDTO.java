@@ -12,6 +12,8 @@ public record ProfileUpdateRequestDTO(
 
         Long imageId,
 
-        Boolean resetProfileImage
+        Boolean resetProfileImage,
+
+        Boolean tutorialDone
 ) {
 }

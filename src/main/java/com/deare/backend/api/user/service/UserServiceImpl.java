@@ -5,6 +5,7 @@ import com.deare.backend.api.user.dto.request.ProfileUpdateRequestDTO;
 import com.deare.backend.api.user.dto.response.ProfileUpdateResponseDTO;
 import com.deare.backend.domain.image.entity.Image;
 import com.deare.backend.domain.image.repository.ImageRepository;
+import com.deare.backend.domain.letter.repository.LetterRepository;
 import com.deare.backend.domain.setting.entity.enums.MembershipPlan;
 import com.deare.backend.domain.setting.entity.UserSetting;
 import com.deare.backend.domain.setting.repository.UserSettingRepository;
@@ -16,6 +17,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+
 @Service
 @RequiredArgsConstructor
 @Transactional
@@ -24,6 +27,7 @@ public class UserServiceImpl implements UserService {
     private final UserRepository userRepository;
     private final ImageRepository imageRepository;
     private final UserSettingRepository userSettingRepository;
+    private final LetterRepository letterRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -35,7 +39,9 @@ public class UserServiceImpl implements UserService {
                 .map(UserSetting::getMembershipPlan)
                 .orElse(MembershipPlan.FREE);
 
-        return toProfileResponse(user, plan);
+        long letterCount = letterRepository.countVisibleLettersByUser(userId, LocalDateTime.now());
+
+        return toProfileResponse(user, plan, letterCount);
     }
 
     @Override
@@ -59,10 +65,14 @@ public class UserServiceImpl implements UserService {
             user.updateIntro(request.intro());
         }
 
+        if (Boolean.TRUE.equals(request.tutorialDone())) {
+            user.completeTutorial();
+        }
+
         return toUpdateResponse(user);
     }
 
-    private ProfileResponseDTO toProfileResponse(User user, MembershipPlan plan) {
+    private ProfileResponseDTO toProfileResponse(User user, MembershipPlan plan, long letterCount) {
         return new ProfileResponseDTO(
                 user.getId(),
                 user.getNickname(),
@@ -70,7 +80,9 @@ public class UserServiceImpl implements UserService {
                 user.getImage() != null ? user.getImage().getUrl() : null,
                 plan,
                 user.getEmail(),
-                user.getProvider()
+                user.getProvider(),
+                user.getTutorialDoneAt(),
+                letterCount
         );
     }
 
@@ -79,7 +91,8 @@ public class UserServiceImpl implements UserService {
                 user.getId(),
                 user.getNickname(),
                 user.getIntro(),
-                user.getImage() != null ? user.getImage().getUrl() : null
+                user.getImage() != null ? user.getImage().getUrl() : null,
+                user.getTutorialDoneAt()
         );
     }
 }

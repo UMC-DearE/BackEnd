@@ -25,14 +25,14 @@ public class UserController {
     private final CookieProvider cookieProvider;
 
     @GetMapping("/me")
-    @Operation(summary = "프로필 조회", description = "현재 로그인한 사용자의 프로필을 조회합니다.")
+    @Operation(summary = "프로필 조회", description = "현재 로그인한 사용자의 프로필을 조회합니다. tutorialDoneAt이 null이면 튜토리얼 노출 대상입니다.")
     public ApiResponse<ProfileResponseDTO> getMyProfile() {
         Long userId = SecurityUtil.getCurrentUserId();
         return ApiResponse.success(userService.getMyProfile(userId));
     }
 
     @PatchMapping("/me")
-    @Operation(summary = "프로필 수정", description = "프로필(이미지/닉네임/소개글)을 수정합니다.")
+    @Operation(summary = "프로필 수정", description = "프로필(이미지/닉네임/소개글)을 수정합니다. 튜토리얼 완료 또는 건너뛰기 시 tutorialDone을 true로 전송합니다.")
     public ApiResponse<ProfileUpdateResponseDTO> updateMyProfile(
             @Valid @RequestBody ProfileUpdateRequestDTO request
     ) {
