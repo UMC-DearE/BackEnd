@@ -46,7 +46,8 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public ProfileUpdateResponseDTO updateMyProfile(Long userId, ProfileUpdateRequestDTO request) {
-        User user = userRepository.findById(userId)
+        // 동시 수정 요청이 최초 튜토리얼 완료 시각을 덮어쓰지 않도록 사용자 행을 잠근다
+        User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new GeneralException(UserErrorCode.USER_NOT_FOUND));
 
         if (Boolean.TRUE.equals(request.resetProfileImage())) {

@@ -41,6 +41,7 @@ class UserServiceImplTest {
         );
         user = User.signUpUser(Provider.KAKAO, "provider-id", "user@example.com", "디어리");
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
     }
 
     /** 신규 회원은 튜토리얼 미완료 상태와 편지 수를 반환하는가? */
