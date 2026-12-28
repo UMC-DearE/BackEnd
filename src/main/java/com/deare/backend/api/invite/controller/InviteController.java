@@ -2,6 +2,7 @@ package com.deare.backend.api.invite.controller;
 
 import com.deare.backend.api.invite.dto.response.InviteCodeResponseDTO;
 import com.deare.backend.api.invite.dto.response.InviteValidationResponseDTO;
+import com.deare.backend.api.invite.dto.response.MyInviteResponseDTO;
 import com.deare.backend.api.invite.service.InviteService;
 import com.deare.backend.global.auth.util.SecurityUtil;
 import com.deare.backend.global.common.response.ApiResponse;
@@ -26,6 +27,16 @@ public class InviteController {
         return ApiResponse.success(
                 "초대 링크 조회에 성공했습니다.",
                 inviteService.issueCode(SecurityUtil.getCurrentUserId()));
+    }
+
+    @Operation(
+            summary = "내 초대 정보 조회",
+            description = "초대 코드와 링크, 초대로 가입한 친구 수를 조회합니다. 초대 코드가 없으면 자동 발급하며, 탈퇴한 친구는 가입 수에서 제외됩니다.")
+    @GetMapping("/me")
+    public ApiResponse<MyInviteResponseDTO> getMyInvite() {
+        return ApiResponse.success(
+                "내 초대 정보 조회에 성공했습니다.",
+                inviteService.getMyInvite(SecurityUtil.getCurrentUserId()));
     }
 
     @Operation(summary = "초대 코드 유효성 검증")

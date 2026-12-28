@@ -3,6 +3,7 @@ package com.deare.backend.api.invite.service;
 import com.deare.backend.api.auth.exception.AuthErrorCode;
 import com.deare.backend.api.invite.dto.response.InviteCodeResponseDTO;
 import com.deare.backend.api.invite.dto.response.InviteValidationResponseDTO;
+import com.deare.backend.api.invite.dto.response.MyInviteResponseDTO;
 import com.deare.backend.api.invite.exception.InviteErrorCode;
 import com.deare.backend.api.setting.service.SettingWriteService;
 import com.deare.backend.domain.invite.entity.UserInviteCode;
@@ -53,6 +54,14 @@ public class InviteServiceImpl implements InviteService {
                 .queryParam("inviteCode", code.getInviteCode())
                 .build().toUriString();
         return new InviteCodeResponseDTO(code.getInviteCode(), link);
+    }
+
+    @Override
+    @Transactional
+    public MyInviteResponseDTO getMyInvite(Long userId) {
+        InviteCodeResponseDTO invite = issueCode(userId);
+        long joinedCount = inviteHistoryRepository.countByInviterId(userId);
+        return new MyInviteResponseDTO(invite.inviteCode(), invite.inviteUrl(), joinedCount);
     }
 
     @Override
