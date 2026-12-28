@@ -37,15 +37,28 @@ public class LetterAnalyzeService {
         return ReAnalyzeResponseDTO.of(result.summary(), result.emotions());
     }
 
+    public AnalyzeLetterResponseDTO analyzeWithoutUsageLimit(String content) {
+        AnalyzeResult result = analyzeContent(content);
+        return AnalyzeLetterResponseDTO.of(result.summary(), result.emotions());
+    }
+
     private AnalyzeResult getResult(String content, Long userId) {
         String usageKey = aiUsageLimiter.reserve(userId);
 
         // reserve() 이후 이 블록 안에서 무엇이 실패하든(AI 호출 실패, AI 응답 검증 실패 등)
         // 편지 분석이 최종적으로 성공하지 못한 것이므로, 전부 사용자 귀책이 아닌 실패로 보고 사용량을 반납한다.
         try {
-            AnalyzeResponseDTO analyzeResult = analyzeAdapter.analyze(content);
+            return analyzeContent(content);
+        } catch (RuntimeException e) {
+            aiUsageLimiter.release(usageKey);
+            throw e;
+        }
+    }
 
-        String summary=analyzeResult.getSummary();
+    private AnalyzeResult analyzeContent(String content) {
+        AnalyzeResponseDTO analyzeResult = analyzeAdapter.analyze(content);
+
+        String summary = analyzeResult.getSummary();
         List<String> emotionsName = analyzeResult.getEmotions();
 
         validateEmotionCount(emotionsName);
@@ -54,10 +67,6 @@ public class LetterAnalyzeService {
 
         validateEmotionExistence(emotionsName, emotions);
         return new AnalyzeResult(summary, emotions);
-        } catch (RuntimeException e) {
-            aiUsageLimiter.release(usageKey);
-            throw e;
-        }
     }
 
     private void validateEmotionCount(List<String> emotionNames){
