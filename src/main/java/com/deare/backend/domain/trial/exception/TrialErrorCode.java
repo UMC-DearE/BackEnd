@@ -25,6 +25,18 @@ public enum TrialErrorCode implements BaseErrorCode {
             HttpStatus.INTERNAL_SERVER_ERROR,
             "TRIAL_50003",
             "체험 결과를 읽는 중 오류가 발생했습니다."
+    ),
+
+    TRIAL_DAILY_LIMIT_EXCEEDED(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "TRIAL_42901",
+            "오늘 체험 횟수를 다 썼어요."
+    ),
+
+    TRIAL_USAGE_CHECK_FAILED(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            "TRIAL_50002",
+            "체험 사용량 확인 중 오류가 발생했습니다."
     );
 
     private final HttpStatus status;
