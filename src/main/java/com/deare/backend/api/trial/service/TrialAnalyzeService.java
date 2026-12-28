@@ -1,0 +1,149 @@
+package com.deare.backend.api.trial.service;
+
+import com.deare.backend.api.analyze.dto.response.AnalyzeLetterResponseDTO;
+import com.deare.backend.api.analyze.dto.result.EmotionDTO;
+import com.deare.backend.api.analyze.service.LetterAnalyzeService;
+import com.deare.backend.api.trial.dto.request.TrialAnalyzeRequestDTO;
+import com.deare.backend.api.trial.dto.response.TrialAnalyzeResponseDTO;
+import com.deare.backend.domain.trial.dto.TrialResult;
+import com.deare.backend.domain.trial.exception.TrialErrorCode;
+import com.deare.backend.domain.trial.limit.TrialUsage;
+import com.deare.backend.domain.trial.limit.TrialUsageLimiter;
+import com.deare.backend.domain.trial.store.TrialResultStore;
+import com.deare.backend.global.S3.service.S3Service;
+import com.deare.backend.global.common.exception.GeneralException;
+import com.deare.backend.global.external.gemini.adapter.ocr.OcrAdapter;
+import com.deare.backend.global.external.gemini.dto.request.ocr.OcrPromptFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+
+@Slf4j
+@ConditionalOnProperty(name = {"ocr.enabled", "aws.s3.enabled"}, havingValue = "true")
+@Service
+@RequiredArgsConstructor
+public class TrialAnalyzeService {
+
+    static final String S3_DIR_PREFIX = "trial/";
+    private static final String IMAGE_SEPARATOR = "\n\n";
+
+    private final TrialUsageLimiter trialUsageLimiter;
+    private final TrialResultStore trialResultStore;
+    private final S3Service s3Service;
+    private final OcrAdapter ocrAdapter;
+    private final LetterAnalyzeService letterAnalyzeService;
+
+    public TrialAnalyzeResponseDTO analyze(TrialAnalyzeRequestDTO request, String trialId, String ip) {
+        List<MultipartFile> images = validateInput(request);
+
+        TrialUsage usage = trialUsageLimiter.reserve(trialId, ip);
+
+        String token = trialResultStore.newToken();
+        List<String> uploadedKeys = new ArrayList<>();
+
+        try {
+            String ocrText = images.isEmpty() ? null : ocrImages(images, token, uploadedKeys);
+            String content = (ocrText != null) ? ocrText : request.getText().trim();
+            validateContent(content);
+
+            AnalyzeLetterResponseDTO analyzed = letterAnalyzeService.analyzeWithoutUsageLimit(content);
+
+            List<Long> emotionIds = analyzed.getEmotions().stream()
+                    .map(EmotionDTO::getEmotionId)
+                    .toList();
+            trialResultStore.save(token, new TrialResult(
+                    content,
+                    ocrText,
+                    analyzed.getSummary(),
+                    emotionIds,
+                    uploadedKeys,
+                    System.currentTimeMillis()
+            ));
+
+            return new TrialAnalyzeResponseDTO(token, ocrText, analyzed.getSummary(), analyzed.getEmotions());
+
+        } catch (RuntimeException e) {
+            trialUsageLimiter.release(usage);
+            uploadedKeys.forEach(this::deleteQuietly);
+            throw e;
+        }
+    }
+
+    private List<MultipartFile> validateInput(TrialAnalyzeRequestDTO request) {
+        boolean hasImages = request.hasImages();
+        boolean hasText = request.hasText();
+
+        if (hasImages == hasText) {
+            throw new GeneralException(TrialErrorCode.TRIAL_INVALID_INPUT);
+        }
+        if (!hasImages) {
+            return List.of();
+        }
+
+        List<MultipartFile> images = request.nonEmptyImages();
+        if (images.size() > TrialAnalyzeRequestDTO.MAX_IMAGES) {
+            throw new GeneralException(TrialErrorCode.TRIAL_INVALID_INPUT);
+        }
+        for (MultipartFile image : images) {
+            String contentType = image.getContentType();
+            if (contentType == null || !contentType.startsWith("image/")) {
+                throw new GeneralException(TrialErrorCode.TRIAL_INVALID_IMAGE_TYPE);
+            }
+        }
+        return images;
+    }
+
+    private String ocrImages(List<MultipartFile> images, String token, List<String> uploadedKeys) {
+        List<String> texts = new ArrayList<>();
+
+        for (MultipartFile image : images) {
+            byte[] bytes = readBytes(image);
+
+            S3Service.UploadedFile uploaded = s3Service.upload(image, S3_DIR_PREFIX + token);
+            uploadedKeys.add(uploaded.key());
+
+            String text = ocrAdapter.ocr(OcrPromptFactory.instruction(), Base64.getEncoder().encodeToString(bytes));
+            if (text != null && !text.isBlank()) {
+                texts.add(text.trim());
+            }
+        }
+
+        if (texts.isEmpty()) {
+            throw new GeneralException(TrialErrorCode.TRIAL_CONTENT_NOT_RECOGNIZED);
+        }
+        return String.join(IMAGE_SEPARATOR, texts);
+    }
+
+    private void validateContent(String content) {
+        if (content == null || content.isBlank()) {
+            throw new GeneralException(TrialErrorCode.TRIAL_CONTENT_NOT_RECOGNIZED);
+        }
+        if (content.length() > TrialAnalyzeRequestDTO.MAX_TEXT_LENGTH) {
+            throw new GeneralException(TrialErrorCode.TRIAL_CONTENT_TOO_LONG);
+        }
+    }
+
+    private byte[] readBytes(MultipartFile image) {
+        try {
+            return image.getBytes();
+        } catch (IOException e) {
+            log.error("[TRIAL] 이미지 읽기 실패 - name: {}", image.getOriginalFilename(), e);
+            throw new GeneralException(TrialErrorCode.TRIAL_IMAGE_READ_FAILED);
+        }
+    }
+
+    private void deleteQuietly(String key) {
+        try {
+            s3Service.delete(key);
+        } catch (Exception e) {
+            log.warn("[TRIAL] 업로드 이미지 정리 실패 - key: {}", key, e);
+        }
+    }
+}
