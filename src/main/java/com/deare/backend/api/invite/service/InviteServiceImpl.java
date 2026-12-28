@@ -17,8 +17,8 @@ import com.deare.backend.domain.user.repository.UserRepository;
 import com.deare.backend.global.common.exception.GeneralException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -43,12 +43,10 @@ public class InviteServiceImpl implements InviteService {
     private String frontendBaseUrl;
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public InviteCodeResponseDTO issueCode(Long userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new GeneralException(AuthErrorCode.USER_NOT_FOUND));
         UserInviteCode code = inviteCodeRepository.findByUserId(userId)
-                .orElseGet(() -> createUniqueCode(user));
+                .orElseGet(() -> createCodeWithLock(userId));
         String link = UriComponentsBuilder.fromUriString(frontendBaseUrl)
                 .pathSegment("login")
                 .queryParam("inviteCode", code.getInviteCode())
@@ -57,7 +55,7 @@ public class InviteServiceImpl implements InviteService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public MyInviteResponseDTO getMyInvite(Long userId) {
         InviteCodeResponseDTO invite = issueCode(userId);
         long joinedCount = inviteHistoryRepository.countByInviterId(userId);
@@ -93,16 +91,19 @@ public class InviteServiceImpl implements InviteService {
         applyInviteeBenefit(invitee);
     }
 
+    private UserInviteCode createCodeWithLock(Long userId) {
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new GeneralException(AuthErrorCode.USER_NOT_FOUND));
+        // 먼저 커밋된 코드를 재조회하기 위해 READ_COMMITTED 필요
+        return inviteCodeRepository.findByUserId(userId)
+                .orElseGet(() -> createUniqueCode(user));
+    }
+
     private UserInviteCode createUniqueCode(User user) {
         for (int attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt++) {
             String value = randomCode();
             if (!inviteCodeRepository.existsByInviteCode(value)) {
-                try {
-                    return inviteCodeRepository.saveAndFlush(UserInviteCode.create(user, value));
-                } catch (DataIntegrityViolationException ignored) {
-                    UserInviteCode existing = inviteCodeRepository.findByUserId(user.getId()).orElse(null);
-                    if (existing != null) return existing;
-                }
+                return inviteCodeRepository.save(UserInviteCode.create(user, value));
             }
         }
         throw new GeneralException(InviteErrorCode.LINK_PROCESSING_FAILED);
