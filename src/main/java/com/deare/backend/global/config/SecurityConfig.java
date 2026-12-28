@@ -45,6 +45,8 @@ public class SecurityConfig {
 
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/api/v1/auth/logout").authenticated()
+                        // 비로그인 편지 분석 체험 (claim 등 나머지 /trial 경로는 로그인 필요)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/trial/analyze").permitAll()
                         .requestMatchers(
 
                                 // 헬스체크 & 모니터링
