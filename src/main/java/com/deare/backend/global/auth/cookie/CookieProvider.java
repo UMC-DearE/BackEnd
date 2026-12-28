@@ -56,6 +56,21 @@ public class CookieProvider {
                 .build();
     }
 
+    // === Trial Id Cookie (비로그인 체험 사용량 식별용) ===
+
+    public static final String TRIAL_ID_COOKIE_NAME = "trial_id";
+    private static final Duration TRIAL_ID_MAX_AGE = Duration.ofDays(365);
+
+    public ResponseCookie createTrialIdCookie(String trialId) {
+        return ResponseCookie.from(TRIAL_ID_COOKIE_NAME, trialId)
+                .httpOnly(true)
+                .secure(true)
+                .path("/api/v1/trial")
+                .maxAge(TRIAL_ID_MAX_AGE)
+                .sameSite("None")
+                .build();
+    }
+
     public ResponseCookie expireSignupTokenCookie() {
         return ResponseCookie.from("signup_token", "")
                 .httpOnly(true)
