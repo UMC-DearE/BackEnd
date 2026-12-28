@@ -25,7 +25,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TrialUsageLimiter {
     static final String COOKIE_KEY_PREFIX="AI_USAGE:TRIAL:COOKIE:";
-    static final String IP_KEY_PREFIX="AI_USAGE:TRIAL:IP";
+    static final String IP_KEY_PREFIX="AI_USAGE:TRIAL:IP:";
     private static final String UNKNOWN_IP="unknown";
     private static final ZoneId ZONE=ZoneId.of("Asia/Seoul");
     private static final DateTimeFormatter DATE_FORMAT=DateTimeFormatter.ofPattern("yyyyMMdd");
@@ -88,7 +88,7 @@ public class TrialUsageLimiter {
                     List.of(usage.cookieKey(),usage.ipKey()),
                     String.valueOf(cookieDailyLimit),
                     String.valueOf(ipDailyLimit),
-                    String.valueOf(ttlUnitMidnight().toSeconds())
+                    String.valueOf(ttlUntilMidnight().toSeconds())
             );
         }catch(Exception e){
             log.error("[TRIAL-USAGE-LIMIT] 사용량 확인 살패 - trialId: {}", trialId, e);
@@ -131,7 +131,7 @@ public class TrialUsageLimiter {
         }
     }
 
-    private Duration ttlUnitMidnight(){
+    private Duration ttlUntilMidnight(){
         LocalDateTime now=LocalDateTime.now(ZONE);
         LocalDateTime midnight=now.toLocalDate().plusDays(1).atStartOfDay();
         return Duration.between(now, midnight);
