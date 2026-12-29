@@ -11,5 +11,7 @@ public interface UserInviteHistoryRepository extends JpaRepository<UserInviteHis
 
     List<UserInviteHistory> findAllByInviterId(Long inviterId);
 
+    long countByInviterId(Long inviterId);
+
     boolean existsByInviteeId(Long inviteeId);
 }

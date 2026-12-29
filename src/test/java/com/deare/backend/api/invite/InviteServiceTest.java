@@ -212,6 +212,49 @@ class InviteServiceTest {
         assertThat(inviteHistoryRepository.findAll()).hasSize(2);
     }
 
+    /**
+     * 초대 코드가 없는 사용자의 초대 정보 조회 검증
+     * (1) 초대 코드가 자동 발급되어 저장되는가?
+     * (2) 초대로 가입한 친구 수가 0인가?
+     * (3) 기존 발급 API와 동일한 코드와 링크를 반환하는가?
+     */
+    @Test
+    void getMyInviteIssuesCodeWithZeroJoinedCount() {
+        User user = saveUser("owner");
+
+        var result = inviteService.getMyInvite(user.getId());
+
+        assertThat(result.joinedCount()).isZero();
+        assertThat(inviteCodeRepository.findByUserId(user.getId()).orElseThrow().getInviteCode())
+                .isEqualTo(result.inviteCode());
+        var issued = inviteService.issueCode(user.getId());
+        assertThat(result.inviteCode()).isEqualTo(issued.inviteCode());
+        assertThat(result.inviteUrl()).isEqualTo(issued.inviteUrl());
+    }
+
+    /**
+     * 초대로 가입한 친구 수 집계 검증
+     * (1) 여러 명을 초대하면 가입한 인원수만큼 집계되는가?
+     * (2) 다른 사용자가 초대한 인원은 포함되지 않는가?
+     * (3) 이미 발급된 초대 코드를 그대로 반환하는가?
+     */
+    @Test
+    void getMyInviteCountsOnlyOwnInvitees() {
+        User inviter = saveUser("inviter");
+        User other = saveUser("other");
+        inviteCodeRepository.save(UserInviteCode.create(inviter, "my-code"));
+        inviteCodeRepository.save(UserInviteCode.create(other, "other-code"));
+        inviteService.applySignupBenefit("my-code", saveUser("invitee-1"));
+        inviteService.applySignupBenefit("my-code", saveUser("invitee-2"));
+        inviteService.applySignupBenefit("other-code", saveUser("invitee-3"));
+
+        var result = inviteService.getMyInvite(inviter.getId());
+
+        assertThat(result.inviteCode()).isEqualTo("my-code");
+        assertThat(result.joinedCount()).isEqualTo(2);
+        assertThat(inviteService.getMyInvite(other.getId()).joinedCount()).isEqualTo(1);
+    }
+
     private User saveUser(String providerId) {
         return userRepository.save(User.signUpUser(
                 Provider.GOOGLE, providerId, providerId + "@example.com", providerId));
