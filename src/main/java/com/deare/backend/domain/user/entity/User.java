@@ -7,6 +7,8 @@ import com.deare.backend.domain.image.entity.Image;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.LocalDateTime;
+
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -42,6 +44,9 @@ public class User extends BaseTimeEntity {
     @JoinColumn(name = "image_id")
     private Image image;
 
+    @Column(name = "tutorial_done_at")
+    private LocalDateTime tutorialDoneAt;
+
     /**
      * API (/auth/signup) 회원 가입
      * TO-DO : service 로직에서 User-Terms 매핑하기
@@ -75,6 +80,13 @@ public class User extends BaseTimeEntity {
 
     public void setImage(Image image) {
         this.image = image;
+    }
+
+    /** 튜토리얼 완료/건너뛰기 처리. 다시 보기로 재요청되어도 최초 완료 시각을 유지한다. */
+    public void completeTutorial() {
+        if (this.tutorialDoneAt == null) {
+            this.tutorialDoneAt = LocalDateTime.now();
+        }
     }
 
 }
