@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -44,6 +45,8 @@ class TrialAnalyzeServiceTest {
     private static final String IP = "1.2.3.4";
     private static final String TOKEN = "22222222-2222-2222-2222-222222222222";
     private static final String IMAGE_KEY = "trial/" + TOKEN + "/a.jpg";
+    private static final String KEY_1 = "trial/" + TOKEN + "/1.jpg";
+    private static final String KEY_2 = "trial/" + TOKEN + "/2.jpg";
     private static final TrialUsage USAGE = new TrialUsage("cookieKey", "ipKey");
 
     @Mock private TrialUsageLimiter trialUsageLimiter;
@@ -194,6 +197,64 @@ class TrialAnalyzeServiceTest {
         assertError(imageRequest(image()), TrialErrorCode.TRIAL_CONTENT_TOO_LONG);
         verify(trialUsageLimiter).release(USAGE);
         verify(s3Service).delete(IMAGE_KEY);
+        verifyNoInteractions(letterAnalyzeService);
+    }
+
+    @Test
+    void 여러_이미지를_모두_인식하면_순서대로_합쳐서_분석한다() {
+        givenReserved();
+        when(s3Service.upload(any(MultipartFile.class), eq("trial/" + TOKEN)))
+                .thenReturn(new S3Service.UploadedFile(KEY_1, "url1"))
+                .thenReturn(new S3Service.UploadedFile(KEY_2, "url2"));
+        when(ocrAdapter.ocr(anyString(), anyString()))
+                .thenReturn("첫 장")
+                .thenReturn("둘째 장");
+        when(letterAnalyzeService.analyzeWithoutUsageLimit("첫 장\n\n둘째 장")).thenReturn(analyzed());
+
+        TrialAnalyzeResponseDTO response = trialAnalyzeService.analyze(imageRequest(image(), image()), TRIAL_ID, IP);
+
+        assertThat(response.ocrText()).isEqualTo("첫 장\n\n둘째 장");
+        assertThat(captureSaved().imageKeys()).containsExactly(KEY_1, KEY_2);
+    }
+
+    @Test
+    void 여러_이미지_중_한_장이라도_OCR_결과가_비면_전체_실패하고_남은_이미지는_처리하지_않는다() {
+        givenReserved();
+        when(s3Service.upload(any(MultipartFile.class), anyString()))
+                .thenReturn(new S3Service.UploadedFile(KEY_1, "url1"))
+                .thenReturn(new S3Service.UploadedFile(KEY_2, "url2"));
+        when(ocrAdapter.ocr(anyString(), anyString()))
+                .thenReturn("첫 장")
+                .thenReturn("  ");
+
+        assertError(imageRequest(image(), image(), image()), TrialErrorCode.TRIAL_CONTENT_NOT_RECOGNIZED);
+
+        verify(s3Service, times(2)).upload(any(MultipartFile.class), anyString());
+        verify(ocrAdapter, times(2)).ocr(anyString(), anyString());
+        verify(s3Service).delete(KEY_1);
+        verify(s3Service).delete(KEY_2);
+        verify(trialUsageLimiter).release(USAGE);
+        verifyNoInteractions(letterAnalyzeService);
+        verify(trialResultStore, never()).save(anyString(), any());
+    }
+
+    @Test
+    void 여러_이미지_중_두번째_OCR_호출이_실패하면_업로드한_이미지를_모두_지운다() {
+        givenReserved();
+        when(s3Service.upload(any(MultipartFile.class), anyString()))
+                .thenReturn(new S3Service.UploadedFile(KEY_1, "url1"))
+                .thenReturn(new S3Service.UploadedFile(KEY_2, "url2"));
+        when(ocrAdapter.ocr(anyString(), anyString()))
+                .thenReturn("첫 장")
+                .thenThrow(new ExternalApiException(ExternalApiErrorCode.AI_TIMEOUT));
+
+        assertThatThrownBy(() -> trialAnalyzeService.analyze(imageRequest(image(), image(), image()), TRIAL_ID, IP))
+                .isInstanceOf(ExternalApiException.class);
+
+        verify(s3Service, times(2)).upload(any(MultipartFile.class), anyString());
+        verify(s3Service).delete(KEY_1);
+        verify(s3Service).delete(KEY_2);
+        verify(trialUsageLimiter).release(USAGE);
         verifyNoInteractions(letterAnalyzeService);
     }
 

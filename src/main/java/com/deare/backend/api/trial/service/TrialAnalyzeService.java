@@ -110,14 +110,14 @@ public class TrialAnalyzeService {
             uploadedKeys.add(uploaded.key());
 
             String text = ocrAdapter.ocr(OcrPromptFactory.instruction(), Base64.getEncoder().encodeToString(bytes));
-            if (text != null && !text.isBlank()) {
-                texts.add(text.trim());
+            // 체험은 OCR 결과를 사용자가 수정할 수 없으므로, 한 장이라도 인식되지 않으면 전체 실패 처리
+            // (남은 이미지는 업로드·OCR 하지 않음)
+            if (text == null || text.isBlank()) {
+                throw new GeneralException(TrialErrorCode.TRIAL_CONTENT_NOT_RECOGNIZED);
             }
+            texts.add(text.trim());
         }
 
-        if (texts.isEmpty()) {
-            throw new GeneralException(TrialErrorCode.TRIAL_CONTENT_NOT_RECOGNIZED);
-        }
         return String.join(IMAGE_SEPARATOR, texts);
     }
 
