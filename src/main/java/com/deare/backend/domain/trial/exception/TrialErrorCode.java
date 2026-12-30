@@ -33,6 +33,12 @@ public enum TrialErrorCode implements BaseErrorCode {
             "오늘 체험 횟수를 다 썼어요."
     ),
 
+    TRIAL_DAILY_ATTEMPT_EXCEEDED(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "TRIAL_42902",
+            "오늘 체험 요청이 너무 많아요. 내일 다시 시도해주세요."
+    ),
+
     TRIAL_USAGE_CHECK_FAILED(
             HttpStatus.INTERNAL_SERVER_ERROR,
             "TRIAL_50002",

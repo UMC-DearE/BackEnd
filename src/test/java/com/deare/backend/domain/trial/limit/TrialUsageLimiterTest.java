@@ -36,6 +36,7 @@ class TrialUsageLimiterTest {
     void setUp(){
         ReflectionTestUtils.setField(trialUsageLimiter, "cookieDailyLimit", 2);
         ReflectionTestUtils.setField(trialUsageLimiter, "ipDailyLimit",2);
+        ReflectionTestUtils.setField(trialUsageLimiter, "attemptDailyLimit",3);
     }
 
     @AfterEach
@@ -171,10 +172,74 @@ class TrialUsageLimiterTest {
     }
 
 
+    @Test
+    @DisplayName("release해도 요청 횟수는 반납되지 않아, 같은 쿠키로 요청 한도에 닿으면 TRIAL_42902로 차단")
+    void attemptLimit_isNotReleased(){
+        String trialId=newTrialId();
+
+        for(int i=0;i<3;i++){
+            TrialUsage usage=reserve(trialId, newIp());
+            trialUsageLimiter.release(usage);
+            assertThat(redisTemplate.opsForValue().get(usage.cookieKey())).isEqualTo("0");
+        }
+
+        assertThatThrownBy(()->trialUsageLimiter.reserve(trialId, newIp()))
+                .isInstanceOf(GeneralException.class)
+                .hasMessage(TrialErrorCode.TRIAL_DAILY_ATTEMPT_EXCEEDED.getMessage());
+        assertThat(redisTemplate.opsForValue().get(trialUsageLimiter.attemptKeyOf(trialId))).isEqualTo("3");
+    }
+
+    @Test
+    @DisplayName("요청 한도에 막힌 요청은 쿠키 IP 카운트를 올리지 않음")
+    void attemptLimit_blockedRequestDoesNotIncrementOthers(){
+        String trialId=newTrialId();
+        for(int i=0;i<3;i++){
+            trialUsageLimiter.release(reserve(trialId, newIp()));
+        }
+        String freshIp=newIp();
+        String cookieKey=trialUsageLimiter.attemptKeyOf(trialId)
+                .replace(TrialUsageLimiter.ATTEMPT_KEY_PREFIX, TrialUsageLimiter.COOKIE_KEY_PREFIX);
+
+        assertThatThrownBy(()->trialUsageLimiter.reserve(trialId, freshIp))
+                .isInstanceOf(GeneralException.class)
+                .hasMessage(TrialErrorCode.TRIAL_DAILY_ATTEMPT_EXCEEDED.getMessage());
+
+        assertThat(redisTemplate.opsForValue().get(cookieKey)).isEqualTo("0");
+        assertThat(redisTemplate.opsForValue().get(trialUsageLimiter.attemptKeyOf(trialId))).isEqualTo("3");
+    }
+
+    @Test
+    @DisplayName("일반 한도에 막힌 요청은 요청 횟수를 올리지 않음")
+    void dailyLimit_blockedRequestDoesNotIncrementAttempt(){
+        String trialId=newTrialId();
+        String ip=newIp();
+        reserve(trialId, ip);
+        reserve(trialId, ip);
+
+        assertThatThrownBy(()->trialUsageLimiter.reserve(trialId, ip))
+                .isInstanceOf(GeneralException.class)
+                .hasMessage(TrialErrorCode.TRIAL_DAILY_LIMIT_EXCEEDED.getMessage());
+        assertThat(redisTemplate.opsForValue().get(trialUsageLimiter.attemptKeyOf(trialId))).isEqualTo("2");
+    }
+
+    @Test
+    @DisplayName("요청 횟수 키도 자정까지 TTL이 설정되고, 로그인 사용량 키와 분리된다")
+    void attemptKey_hasTtlAndSeparatePrefix(){
+        String trialId=newTrialId();
+        reserve(trialId, newIp());
+        String attemptKey=trialUsageLimiter.attemptKeyOf(trialId);
+
+        Long ttl=redisTemplate.getExpire(attemptKey, TimeUnit.SECONDS);
+        assertThat(ttl).isBetween(1L, 86_400L);
+        assertThat(attemptKey).startsWith(TrialUsageLimiter.ATTEMPT_KEY_PREFIX);
+        assertThat(attemptKey).doesNotStartWith("AI_USAGE:LETTER_ANALYZE:");
+    }
+
     private TrialUsage reserve(String trialId, String ip){
         TrialUsage usage=trialUsageLimiter.reserve(trialId, ip);
         createdKeys.add(usage.cookieKey());
         createdKeys.add(usage.ipKey());
+        createdKeys.add(trialUsageLimiter.attemptKeyOf(trialId));
 
         return usage;
     }

@@ -63,6 +63,7 @@ ai:
   trial:
     daily-limit-cookie: ${AI_TRIAL_DAILY_LIMIT:2}
     daily-limit-ip: ${AI_TRIAL_DAILY_LIMIT_IP:2}
+    daily-attempt-limit-cookie: ${AI_TRIAL_DAILY_ATTEMPT_LIMIT:15}
 
 letter:
   reanalyze:
