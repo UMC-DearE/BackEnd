@@ -12,10 +12,10 @@ import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.Duration;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.List;
@@ -32,6 +32,8 @@ public class TrialUsageLimiter {
     private static final DateTimeFormatter DATE_FORMAT=DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final RedisTemplate<String, String> redisTemplate;
+    // 테스트에서 자정 경계 시각을 고정하기 위해 필드로 분리
+    private Clock clock=Clock.system(ZONE);
 
     @Value("${ai.trial.daily-limit-cookie:2}")
     private int cookieDailyLimit;
@@ -83,7 +85,9 @@ public class TrialUsageLimiter {
         if(trialId==null||trialId.isBlank()){
             throw new IllegalArgumentException("trialId는 비어있을 수 없습니다.");
         }
-        String today= LocalDate.now(ZONE).format(DATE_FORMAT);
+        // 날짜 키와 TTL을 같은 시각 기준으로 계산 (자정 경계에서 날짜와 TTL이 어긋나지 않도록)
+        ZonedDateTime now=now();
+        String today=now.format(DATE_FORMAT);
         TrialUsage usage=new TrialUsage(
                 COOKIE_KEY_PREFIX+trialId+":"+today,
                 IP_KEY_PREFIX+hashIp(ip)+":"+today
@@ -99,7 +103,7 @@ public class TrialUsageLimiter {
                     String.valueOf(cookieDailyLimit),
                     String.valueOf(ipDailyLimit),
                     String.valueOf(attemptDailyLimit),
-                    String.valueOf(ttlUntilMidnight().toSeconds())
+                    String.valueOf(ttlSecondsUntilMidnight(now))
             );
         }catch(Exception e){
             log.error("[TRIAL-USAGE-LIMIT] 사용량 확인 실패 - trialId: {}", trialId, e);
@@ -138,7 +142,7 @@ public class TrialUsageLimiter {
 
     // 테스트에서 시도 키를 확인·정리하기 위한 용도
     String attemptKeyOf(String trialId){
-        return ATTEMPT_KEY_PREFIX+trialId+":"+LocalDate.now(ZONE).format(DATE_FORMAT);
+        return ATTEMPT_KEY_PREFIX+trialId+":"+now().format(DATE_FORMAT);
     }
 
     private String hashIp(String ip){
@@ -152,9 +156,14 @@ public class TrialUsageLimiter {
         }
     }
 
-    private Duration ttlUntilMidnight(){
-        LocalDateTime now=LocalDateTime.now(ZONE);
-        LocalDateTime midnight=now.toLocalDate().plusDays(1).atStartOfDay();
-        return Duration.between(now, midnight);
+    private ZonedDateTime now(){
+        return ZonedDateTime.now(clock).withZoneSameInstant(ZONE);
+    }
+
+    // 자정까지 남은 시간을 초 단위로 올림하고, 최소 1초를 보장 (EXPIRE 0이면 키가 즉시 삭제됨)
+    static long ttlSecondsUntilMidnight(ZonedDateTime now){
+        ZonedDateTime midnight=now.toLocalDate().plusDays(1).atStartOfDay(ZONE);
+        long millis=Duration.between(now, midnight).toMillis();
+        return Math.max(1L, (millis+999)/1000);
     }
 }

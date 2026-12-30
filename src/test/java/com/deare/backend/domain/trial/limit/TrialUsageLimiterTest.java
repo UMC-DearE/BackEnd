@@ -12,6 +12,11 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -29,6 +34,8 @@ class TrialUsageLimiterTest {
 
     @Autowired
     private RedisTemplate<String, String> redisTemplate;
+
+    private static final ZoneId SEOUL=ZoneId.of("Asia/Seoul");
 
     private final Set<String> createdKeys=new HashSet<>();
 
@@ -233,6 +240,72 @@ class TrialUsageLimiterTest {
         assertThat(ttl).isBetween(1L, 86_400L);
         assertThat(attemptKey).startsWith(TrialUsageLimiter.ATTEMPT_KEY_PREFIX);
         assertThat(attemptKey).doesNotStartWith("AI_USAGE:LETTER_ANALYZE:");
+    }
+
+    @Test
+    @DisplayName("자정까지 1초 미만이 남아도 TTL은 최소 1초로 보장된다")
+    void ttl_isAtLeastOneSecondJustBeforeMidnight(){
+        assertThat(TrialUsageLimiter.ttlSecondsUntilMidnight(seoul("2026-12-30T23:59:59.500"))).isEqualTo(1L);
+        assertThat(TrialUsageLimiter.ttlSecondsUntilMidnight(seoul("2026-12-30T23:59:59.999"))).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("TTL은 초 단위로 올림하여 계산된다")
+    void ttl_isRoundedUp(){
+        assertThat(TrialUsageLimiter.ttlSecondsUntilMidnight(seoul("2026-12-30T23:59:58.300"))).isEqualTo(2L);
+        assertThat(TrialUsageLimiter.ttlSecondsUntilMidnight(seoul("2026-12-30T12:00:00"))).isEqualTo(43_200L);
+        assertThat(TrialUsageLimiter.ttlSecondsUntilMidnight(seoul("2026-12-30T00:00:00"))).isEqualTo(86_400L);
+    }
+
+    @Test
+    @DisplayName("자정 직전 예약 시 날짜 키와 TTL이 같은 시각 기준으로 계산되고, 키가 즉시 삭제되지 않는다")
+    void reserve_justBeforeMidnight_keepsKeysWithSameDate(){
+        TrialUsageLimiter limiter=limiterAt("2026-12-30T23:59:58.300");
+        String trialId=newTrialId();
+        String ip=newIp();
+
+        TrialUsage usage=limiter.reserve(trialId, ip);
+        String attemptKey=limiter.attemptKeyOf(trialId);
+        createdKeys.add(usage.cookieKey());
+        createdKeys.add(usage.ipKey());
+        createdKeys.add(attemptKey);
+
+        assertThat(usage.cookieKey()).endsWith(":20261230");
+        assertThat(usage.ipKey()).endsWith(":20261230");
+        assertThat(attemptKey).endsWith(":20261230");
+        assertThat(redisTemplate.opsForValue().get(usage.cookieKey())).isEqualTo("1");
+        assertThat(redisTemplate.getExpire(usage.cookieKey(), TimeUnit.SECONDS)).isBetween(1L, 2L);
+        assertThat(redisTemplate.getExpire(usage.ipKey(), TimeUnit.SECONDS)).isBetween(1L, 2L);
+        assertThat(redisTemplate.getExpire(attemptKey, TimeUnit.SECONDS)).isBetween(1L, 2L);
+    }
+
+    @Test
+    @DisplayName("자정이 지나면 새 날짜 키를 사용한다")
+    void reserve_afterMidnight_usesNextDateKey(){
+        TrialUsageLimiter limiter=limiterAt("2026-12-31T00:00:00.000");
+        String trialId=newTrialId();
+
+        TrialUsage usage=limiter.reserve(trialId, newIp());
+        createdKeys.add(usage.cookieKey());
+        createdKeys.add(usage.ipKey());
+        createdKeys.add(limiter.attemptKeyOf(trialId));
+
+        assertThat(usage.cookieKey()).endsWith(":20261231");
+        assertThat(redisTemplate.getExpire(usage.cookieKey(), TimeUnit.SECONDS)).isBetween(86_000L, 86_400L);
+    }
+
+    private TrialUsageLimiter limiterAt(String seoulDateTime){
+        Instant instant=seoul(seoulDateTime).toInstant();
+        TrialUsageLimiter limiter=new TrialUsageLimiter(redisTemplate);
+        ReflectionTestUtils.setField(limiter, "clock", Clock.fixed(instant, SEOUL));
+        ReflectionTestUtils.setField(limiter, "cookieDailyLimit", 2);
+        ReflectionTestUtils.setField(limiter, "ipDailyLimit", 2);
+        ReflectionTestUtils.setField(limiter, "attemptDailyLimit", 3);
+        return limiter;
+    }
+
+    private static ZonedDateTime seoul(String localDateTime){
+        return LocalDateTime.parse(localDateTime).atZone(SEOUL);
     }
 
     private TrialUsage reserve(String trialId, String ip){
