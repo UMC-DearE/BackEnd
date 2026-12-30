@@ -1,6 +1,7 @@
 package com.deare.backend.api.analyze.service;
 
 import com.deare.backend.api.analyze.dto.request.AnalyzeLetterRequestDTO;
+import com.deare.backend.api.analyze.dto.response.AnalyzeLetterResponseDTO;
 import com.deare.backend.domain.emotion.entity.Emotion;
 import com.deare.backend.domain.emotion.entity.EmotionCategory;
 import com.deare.backend.domain.emotion.repository.EmotionRepository;
@@ -18,11 +19,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -92,6 +95,31 @@ class LetterAnalyzeServiceTest {
 
         verify(aiUsageLimiter).reserve(USER_ID);
         verify(aiUsageLimiter, never()).release(anyString());
+    }
+
+    @Test
+    void analyzeWithoutUsageLimit_doesNotTouchUsageLimiter() {
+        AnalyzeResponseDTO response = analyzeResponse("요약", List.of("기쁨", "슬픔"));
+        List<Emotion> emotions = List.of(emotionWithCategory(), emotionWithCategory());
+        when(analyzeAdapter.analyze("편지 내용")).thenReturn(response);
+        when(emotionRepository.findByNameIn(List.of("기쁨", "슬픔"))).thenReturn(emotions);
+
+        AnalyzeLetterResponseDTO result = letterAnalyzeService.analyzeWithoutUsageLimit("편지 내용");
+
+        assertThat(result.getSummary()).isEqualTo("요약");
+        assertThat(result.getEmotions()).hasSize(2);
+        verifyNoInteractions(aiUsageLimiter);
+    }
+
+    @Test
+    void analyzeWithoutUsageLimit_propagatesValidationFailure() {
+        AnalyzeResponseDTO response = analyzeResponse("요약", List.of("기쁨")); // 감정 1개 -> 검증 실패
+        when(analyzeAdapter.analyze("편지 내용")).thenReturn(response);
+
+        assertThatThrownBy(() -> letterAnalyzeService.analyzeWithoutUsageLimit("편지 내용"))
+                .isInstanceOf(GeneralException.class);
+
+        verifyNoInteractions(aiUsageLimiter);
     }
 
     private AnalyzeResponseDTO analyzeResponse(String summary, List<String> emotions) {
