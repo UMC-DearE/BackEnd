@@ -54,7 +54,7 @@ public enum TrialErrorCode implements BaseErrorCode {
     TRIAL_INVALID_IMAGE_TYPE(
             HttpStatus.BAD_REQUEST,
             "TRIAL_40002",
-            "이미지 파일만 업로드할 수 있습니다."
+            "JPG, PNG 이미지만 업로드할 수 있습니다."
     ),
 
     TRIAL_CONTENT_NOT_RECOGNIZED(

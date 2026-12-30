@@ -47,6 +47,8 @@ class TrialAnalyzeServiceTest {
     private static final String IMAGE_KEY = "trial/" + TOKEN + "/a.jpg";
     private static final String KEY_1 = "trial/" + TOKEN + "/1.jpg";
     private static final String KEY_2 = "trial/" + TOKEN + "/2.jpg";
+    private static final byte[] JPEG_BYTES = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 0x10};
+    private static final byte[] PNG_BYTES = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0};
     private static final TrialUsage USAGE = new TrialUsage("cookieKey", "ipKey");
 
     @Mock private TrialUsageLimiter trialUsageLimiter;
@@ -258,7 +260,59 @@ class TrialAnalyzeServiceTest {
         verifyNoInteractions(letterAnalyzeService);
     }
 
+    @Test
+    void PNG_이미지는_통과한다() {
+        givenReserved();
+        when(s3Service.upload(any(MultipartFile.class), anyString()))
+                .thenReturn(new S3Service.UploadedFile(IMAGE_KEY, "url"));
+        when(ocrAdapter.ocr(anyString(), anyString())).thenReturn("손글씨 편지");
+        when(letterAnalyzeService.analyzeWithoutUsageLimit("손글씨 편지")).thenReturn(analyzed());
+
+        MockMultipartFile png = new MockMultipartFile("images", "a.PNG", "image/png", PNG_BYTES);
+
+        assertThat(trialAnalyzeService.analyze(imageRequest(png), TRIAL_ID, IP).ocrText()).isEqualTo("손글씨 편지");
+    }
+
+    @Test
+    void SVG_파일이면_차감하지_않고_400() {
+        byte[] svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".getBytes();
+        assertInvalidImage(new MockMultipartFile("images", "a.svg", "image/svg+xml", svg));
+    }
+
+    @Test
+    void 허용하지_않는_Content_Type이면_차감하지_않고_400() {
+        assertInvalidImage(new MockMultipartFile("images", "a.jpg", "image/gif", JPEG_BYTES));
+    }
+
+    @Test
+    void 확장자가_허용되지_않으면_차감하지_않고_400() {
+        assertInvalidImage(new MockMultipartFile("images", "a.gif", "image/jpeg", JPEG_BYTES));
+        assertInvalidImage(new MockMultipartFile("images", "noext", "image/jpeg", JPEG_BYTES));
+    }
+
+    @Test
+    void 확장자와_Content_Type만_이미지인_가짜_파일이면_차감하지_않고_400() {
+        byte[] html = "<html><script>alert(1)</script></html>".getBytes();
+        assertInvalidImage(new MockMultipartFile("images", "a.jpg", "image/jpeg", html));
+    }
+
+    @Test
+    void 시그니처보다_짧은_파일이면_차감하지_않고_400() {
+        assertInvalidImage(new MockMultipartFile("images", "a.png", "image/png", new byte[]{(byte) 0x89, 0x50}));
+    }
+
+    @Test
+    void 여러_이미지_중_하나라도_형식이_틀리면_업로드_전에_400() {
+        MockMultipartFile fake = new MockMultipartFile("images", "b.jpg", "image/jpeg", "not image".getBytes());
+        assertInvalidImage(image(), fake);
+    }
+
     // ---- helpers ----
+
+    private void assertInvalidImage(MultipartFile... images) {
+        assertError(imageRequest(images), TrialErrorCode.TRIAL_INVALID_IMAGE_TYPE);
+        verifyNoInteractions(trialUsageLimiter, s3Service, ocrAdapter, letterAnalyzeService, trialResultStore);
+    }
 
     private void givenReserved() {
         when(trialUsageLimiter.reserve(TRIAL_ID, IP)).thenReturn(USAGE);
@@ -291,7 +345,7 @@ class TrialAnalyzeServiceTest {
     }
 
     private MockMultipartFile image() {
-        return new MockMultipartFile("images", "a.jpg", "image/jpeg", new byte[]{1, 2, 3});
+        return new MockMultipartFile("images", "a.jpg", "image/jpeg", JPEG_BYTES);
     }
 
     private AnalyzeLetterResponseDTO analyzed() {

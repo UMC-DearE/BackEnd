@@ -5,6 +5,7 @@ import com.deare.backend.api.analyze.dto.result.EmotionDTO;
 import com.deare.backend.api.analyze.service.LetterAnalyzeService;
 import com.deare.backend.api.trial.dto.request.TrialAnalyzeRequestDTO;
 import com.deare.backend.api.trial.dto.response.TrialAnalyzeResponseDTO;
+import com.deare.backend.domain.image.entity.enums.FileType;
 import com.deare.backend.domain.trial.dto.TrialResult;
 import com.deare.backend.domain.trial.exception.TrialErrorCode;
 import com.deare.backend.domain.trial.limit.TrialUsage;
@@ -21,9 +22,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 
 @Slf4j
 @ConditionalOnProperty(name = {"ocr.enabled", "aws.s3.enabled"}, havingValue = "true")
@@ -33,6 +37,11 @@ public class TrialAnalyzeService {
 
     static final String S3_DIR_PREFIX = "trial/";
     private static final String IMAGE_SEPARATOR = "\n\n";
+
+    // OCR에서 처리하는 JPG/PNG만 허용 (image/jpg는 일부 클라이언트가 보내는 비표준 값)
+    private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of("image/jpeg", "image/jpg", "image/png");
+    private static final byte[] JPEG_SIGNATURE = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
+    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
 
     private final TrialUsageLimiter trialUsageLimiter;
     private final TrialResultStore trialResultStore;
@@ -91,13 +100,41 @@ public class TrialAnalyzeService {
         if (images.size() > TrialAnalyzeRequestDTO.MAX_IMAGES) {
             throw new GeneralException(TrialErrorCode.TRIAL_INVALID_INPUT);
         }
-        for (MultipartFile image : images) {
-            String contentType = image.getContentType();
-            if (contentType == null || !contentType.startsWith("image/")) {
-                throw new GeneralException(TrialErrorCode.TRIAL_INVALID_IMAGE_TYPE);
-            }
-        }
+        images.forEach(this::validateImage);
         return images;
+    }
+
+    // S3 업로드·OCR 전에 확장자, Content-Type, 실제 파일 시그니처(매직 바이트)를 모두 검증
+    private void validateImage(MultipartFile image) {
+        try {
+            FileType.from(image.getOriginalFilename());
+        } catch (GeneralException e) {
+            throw new GeneralException(TrialErrorCode.TRIAL_INVALID_IMAGE_TYPE);
+        }
+
+        String contentType = image.getContentType();
+        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase())) {
+            throw new GeneralException(TrialErrorCode.TRIAL_INVALID_IMAGE_TYPE);
+        }
+
+        byte[] header = readHeader(image, PNG_SIGNATURE.length);
+        if (!startsWith(header, JPEG_SIGNATURE) && !startsWith(header, PNG_SIGNATURE)) {
+            throw new GeneralException(TrialErrorCode.TRIAL_INVALID_IMAGE_TYPE);
+        }
+    }
+
+    private byte[] readHeader(MultipartFile image, int length) {
+        try (InputStream in = image.getInputStream()) {
+            return in.readNBytes(length);
+        } catch (IOException e) {
+            log.error("[TRIAL] 이미지 헤더 읽기 실패 - name: {}", image.getOriginalFilename(), e);
+            throw new GeneralException(TrialErrorCode.TRIAL_IMAGE_READ_FAILED);
+        }
+    }
+
+    private static boolean startsWith(byte[] bytes, byte[] prefix) {
+        return bytes.length >= prefix.length
+                && Arrays.equals(bytes, 0, prefix.length, prefix, 0, prefix.length);
     }
 
     private String ocrImages(List<MultipartFile> images, String token, List<String> uploadedKeys) {
