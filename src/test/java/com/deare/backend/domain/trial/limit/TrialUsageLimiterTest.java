@@ -17,9 +17,13 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.HashSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,7 +41,7 @@ class TrialUsageLimiterTest {
 
     private static final ZoneId SEOUL=ZoneId.of("Asia/Seoul");
 
-    private final Set<String> createdKeys=new HashSet<>();
+    private final Set<String> createdKeys=ConcurrentHashMap.newKeySet();
 
     @BeforeEach
     void setUp(){
@@ -292,6 +296,59 @@ class TrialUsageLimiterTest {
 
         assertThat(usage.cookieKey()).endsWith(":20261231");
         assertThat(redisTemplate.getExpire(usage.cookieKey(), TimeUnit.SECONDS)).isBetween(86_000L, 86_400L);
+    }
+
+    @Test
+    @DisplayName("같은 IP로 서로 다른 쿠키 요청이 동시에 몰려도 IP 한도(2회)만큼만 통과한다")
+    void concurrentRequestsFromSameIp_passOnlyUpToLimit() throws InterruptedException{
+        String ip=newIp();
+        int threads=20;
+        ExecutorService executor=Executors.newFixedThreadPool(threads);
+        CountDownLatch ready=new CountDownLatch(threads);
+        CountDownLatch start=new CountDownLatch(1);
+        CountDownLatch done=new CountDownLatch(threads);
+        AtomicInteger success=new AtomicInteger();
+        AtomicInteger limited=new AtomicInteger();
+        AtomicInteger unexpected=new AtomicInteger();
+
+        for(int i=0;i<threads;i++){
+            String trialId=newTrialId();
+            createdKeys.add(trialUsageLimiter.attemptKeyOf(trialId));
+            createdKeys.add(TrialUsageLimiter.COOKIE_KEY_PREFIX+trialId+":"+todayKeySuffix(trialId));
+            executor.submit(()->{
+                ready.countDown();
+                try{
+                    start.await();
+                    TrialUsage usage=trialUsageLimiter.reserve(trialId, ip);
+                    createdKeys.add(usage.ipKey());
+                    success.incrementAndGet();
+                }catch(GeneralException e){
+                    if(TrialErrorCode.TRIAL_DAILY_LIMIT_EXCEEDED.getMessage().equals(e.getMessage())){
+                        limited.incrementAndGet();
+                    }else{
+                        unexpected.incrementAndGet();
+                    }
+                }catch(Exception e){
+                    unexpected.incrementAndGet();
+                }finally{
+                    done.countDown();
+                }
+            });
+        }
+
+        ready.await();
+        start.countDown();
+        assertThat(done.await(10, TimeUnit.SECONDS)).isTrue();
+        executor.shutdown();
+
+        assertThat(success.get()).isEqualTo(2);
+        assertThat(limited.get()).isEqualTo(threads-2);
+        assertThat(unexpected.get()).isZero();
+    }
+
+    private String todayKeySuffix(String trialId){
+        String attemptKey=trialUsageLimiter.attemptKeyOf(trialId);
+        return attemptKey.substring(attemptKey.lastIndexOf(':')+1);
     }
 
     private TrialUsageLimiter limiterAt(String seoulDateTime){
